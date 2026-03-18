@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube Playlist Explorer</title>
+  <style>
+    :root {
+      --bg-top: #f4ddc8;
+      --bg-bottom: #f7f3eb;
+      --card: rgba(255, 250, 242, 0.94);
+      --card-strong: #fffaf2;
+      --ink: #22313f;
+      --muted: #6c6a65;
+      --line: #e3cfba;
+      --accent: #cb6337;
+      --accent-dark: #9e4522;
+      --success: #2e6f58;
+      --error-bg: #fff0e9;
+      --error-line: #e4b39e;
+      --shadow: 0 18px 50px rgba(82, 47, 27, 0.16);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at top left, rgba(255, 255, 255, 0.8), transparent 35%),
+        linear-gradient(155deg, var(--bg-top), var(--bg-bottom) 58%);
+      font-family: "Trebuchet MS", "Gill Sans", sans-serif;
+    }
+
+    .page {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 32px 18px 56px;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 22px;
+      align-items: start;
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(8px);
+    }
+
+    .intro {
+      padding: 30px;
+    }
+
+    .eyebrow {
+      margin: 0 0 12px;
+      font-size: 0.82rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--accent-dark);
+    }
+
+    h1 {
+      margin: 0 0 14px;
+      font-family: Georgia, "Palatino Linotype", serif;
+      font-size: clamp(2rem, 3vw, 3.3rem);
+      line-height: 1.02;
+    }
+
+    .lead {
+      margin: 0;
+      max-width: 38rem;
+      color: var(--muted);
+      font-size: 1.05rem;
+      line-height: 1.6;
+    }
+
+    .form-card {
+      padding: 26px;
+    }
+
+    .forms-stack {
+      display: grid;
+      gap: 18px;
+    }
+
+    label {
+      display: block;
+      margin-bottom: 10px;
+      font-weight: 700;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 15px 16px;
+      border: 1px solid #dcbda3;
+      border-radius: 16px;
+      background: #fffefb;
+      font-size: 1rem;
+      color: var(--ink);
+    }
+
+    input[type="text"]:focus {
+      outline: 3px solid rgba(203, 99, 55, 0.18);
+      border-color: var(--accent);
+    }
+
+    .hint {
+      margin: 10px 0 0;
+      color: var(--muted);
+      font-size: 0.93rem;
+      line-height: 1.5;
+    }
+
+    .actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 18px;
+    }
+
+    button {
+      border: 0;
+      border-radius: 999px;
+      cursor: pointer;
+      font: inherit;
+      font-weight: 700;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    }
+
+    .primary {
+      padding: 13px 20px;
+      color: #fff;
+      background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+      box-shadow: 0 12px 30px rgba(158, 69, 34, 0.24);
+    }
+
+    .secondary {
+      padding: 12px 18px;
+      color: var(--success);
+      background: #ebf5ef;
+      border: 1px solid #c8e0d4;
+    }
+
+    button:hover {
+      transform: translateY(-1px);
+    }
+
+    button:disabled {
+      opacity: 0.76;
+      cursor: progress;
+      transform: none;
+    }
+
+    .message {
+      margin-top: 16px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      line-height: 1.5;
+    }
+
+    .error {
+      background: var(--error-bg);
+      border: 1px solid var(--error-line);
+      color: #8d3d22;
+    }
+
+    .info {
+      background: #f2f6f2;
+      border: 1px solid #d4e4d5;
+      color: #355446;
+    }
+
+    .results {
+      margin-top: 24px;
+      display: grid;
+      gap: 20px;
+    }
+
+    .summary {
+      padding: 24px;
+    }
+
+    .summary-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    .summary h2 {
+      margin: 0;
+      font-family: Georgia, "Palatino Linotype", serif;
+      font-size: 1.7rem;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .stat {
+      padding: 16px;
+      border-radius: 18px;
+      background: var(--card-strong);
+      border: 1px solid var(--line);
+    }
+
+    .stat-label {
+      display: block;
+      margin-bottom: 7px;
+      color: var(--muted);
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .stat-value {
+      display: block;
+      font-size: 1.02rem;
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .table-card {
+      padding: 8px;
+    }
+
+    .table-card h3 {
+      margin: 16px 16px 0;
+      font-family: Georgia, "Palatino Linotype", serif;
+      font-size: 1.45rem;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 18px;
+      margin-top: 16px;
+    }
+
+    table {
+      width: 100%;
+      min-width: 760px;
+      border-collapse: collapse;
+      background: rgba(255, 255, 255, 0.78);
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      padding: 14px 16px;
+      background: #f4e4d5;
+      color: #7f4a2c;
+      text-align: left;
+      font-size: 0.82rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    tbody td {
+      padding: 14px 16px;
+      border-top: 1px solid #eddccc;
+      vertical-align: top;
+    }
+
+    tbody tr:nth-child(even) {
+      background: rgba(255, 248, 241, 0.78);
+    }
+
+    a {
+      color: var(--accent-dark);
+    }
+
+    .link-cell a {
+      display: inline-block;
+      max-width: 320px;
+      word-break: break-all;
+      line-height: 1.5;
+    }
+
+    .mono {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 0.92rem;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: #eef4ef;
+      border: 1px solid #d8e6d9;
+      color: #345444;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+
+    .pill-muted {
+      background: #f4efe8;
+      border-color: #e2d7c8;
+      color: #6d604c;
+    }
+
+    .screening {
+      min-width: 260px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .empty {
+      margin-top: 20px;
+      padding: 24px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    @media (max-width: 900px) {
+      .hero {
+        grid-template-columns: 1fr;
+      }
+
+      .summary-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="hero">
+      <article class="panel intro">
+        <p class="eyebrow">Playlist Explorer</p>
+        <h1>Read a YouTube playlist and turn it into an Excel-ready video list.</h1>
+        <p class="lead">
+          Paste a playlist URL or raw playlist ID, preview every video in the browser,
+          export the results as a clean spreadsheet, or search by topic for stronger
+          viewer-approved videos.
+        </p>
+      </article>
+
+      <div class="forms-stack">
+        <section class="panel form-card">
+          <form method="post" action="/">
+            <label for="playlist">Playlist URL or ID</label>
+            <input
+              id="playlist"
+              name="playlist"
+              type="text"
+              value="{{ playlist_input }}"
+              placeholder="https://www.youtube.com/playlist?list=..."
+              required
+            >
+            <p class="hint">
+              Works with a full playlist link or a raw value like <code>PLxxxxxxxx</code>.
+            </p>
+            <div class="actions">
+              <button class="primary" type="submit" data-loading-text="Fetching Playlist...">Fetch Playlist</button>
+            </div>
+          </form>
+
+          {% if playlist_error %}
+          <div class="message error">{{ playlist_error }}</div>
+          {% endif %}
+        </section>
+
+        <section class="panel form-card">
+          <form method="post" action="/search">
+            <label for="topic">Topic Prompt</label>
+            <input
+              id="topic"
+              name="topic"
+              type="text"
+              value="{{ search_input }}"
+              placeholder="best python tutorial for beginners"
+              required
+            >
+            <p class="hint">
+              Searches YouTube and keeps only videos that pass conservative trust and
+              viewer-appreciation screening.
+            </p>
+            <div class="actions">
+              <button class="primary" type="submit" data-loading-text="Searching YouTube...">Search Recommended Videos</button>
+            </div>
+          </form>
+
+          {% if search_error %}
+          <div class="message error">{{ search_error }}</div>
+          {% endif %}
+        </section>
+      </div>
+    </section>
+
+    {% if search_result %}
+    <section class="results">
+      <section class="panel summary">
+        <div class="summary-head">
+          <div>
+            <p class="eyebrow">Topic Search</p>
+            <h2>Recommended videos for “{{ search_result.query }}”</h2>
+          </div>
+          <div class="actions">
+            <span class="pill">Screened Results</span>
+            <form method="post" action="/download-search">
+              <input type="hidden" name="topic" value="{{ search_input }}">
+              <button class="secondary" type="submit" data-loading-text="Preparing Excel...">Download Excel</button>
+            </form>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <div class="stat">
+            <span class="stat-label">Candidates Checked</span>
+            <span class="stat-value">{{ search_result.candidate_count }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Recommended</span>
+            <span class="stat-value">{{ search_result.video_count }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Excluded</span>
+            <span class="stat-value">{{ search_result.excluded_count }}</span>
+          </div>
+        </div>
+
+        <div class="message info">{{ search_result.heuristics_note }}</div>
+        {% if search_result.queries_used %}
+        <div class="message info">
+          Search phrases used: {{ search_result.queries_used | join(", ") }}
+        </div>
+        {% endif %}
+      </section>
+
+      <section class="panel table-card">
+        <h3>Recommended Videos</h3>
+        {% if search_result.videos %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Position</th>
+                <th>Title</th>
+                <th>Channel</th>
+                <th>Trust</th>
+                <th>Followers</th>
+                <th>Views</th>
+                <th>Likes</th>
+                <th>Comments</th>
+                <th>Uploaded</th>
+                <th>Duration</th>
+                <th>Video</th>
+                <th>Why Included</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for video in search_result.videos %}
+              <tr>
+                <td>{{ video.position }}</td>
+                <td>{{ video.title or "Untitled" }}</td>
+                <td>{{ video.channel or "Unknown" }}</td>
+                <td>
+                  {% if video.channel_is_verified %}
+                  <span class="pill">Verified</span>
+                  {% else %}
+                  <span class="pill pill-muted">Established</span>
+                  {% endif %}
+                </td>
+                <td>{{ format_number(video.channel_follower_count) or "-" }}</td>
+                <td>{{ format_number(video.view_count) or "-" }}</td>
+                <td>{{ format_number(video.like_count) or "Hidden" }}</td>
+                <td>{{ format_number(video.comment_count) or "Hidden" }}</td>
+                <td>{{ format_upload_date(video.upload_date) or "-" }}</td>
+                <td>{{ format_duration(video.duration_seconds) or "-" }}</td>
+                <td class="link-cell">
+                  {% if video.video_url %}
+                  <a href="{{ video.video_url }}" target="_blank" rel="noreferrer">{{ video.video_url }}</a>
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                <td class="screening">
+                  <strong>Score {{ video.recommendation_score }}</strong><br>
+                  {{ video.screening_summary or "-" }}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="empty">
+          No videos passed the trust and engagement screen for this topic.
+          Try a broader query or a more established topic phrase.
+        </div>
+        {% endif %}
+      </section>
+    </section>
+    {% endif %}
+
+    {% if playlist_result %}
+    <section class="results">
+      <section class="panel summary">
+        <div class="summary-head">
+          <div>
+            <p class="eyebrow">Playlist Summary</p>
+            <h2>{{ playlist_result.playlist_title or "Untitled Playlist" }}</h2>
+          </div>
+          <form method="post" action="/download">
+            <input type="hidden" name="playlist" value="{{ playlist_input }}">
+            <button class="secondary" type="submit">Download Excel</button>
+          </form>
+        </div>
+
+        <div class="summary-grid">
+          <div class="stat">
+            <span class="stat-label">Playlist ID</span>
+            <span class="stat-value">{{ playlist_result.playlist_id }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Videos Found</span>
+            <span class="stat-value">{{ playlist_result.video_count }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Playlist Link</span>
+            <span class="stat-value"><a href="{{ playlist_result.playlist_url }}" target="_blank" rel="noreferrer">Open on YouTube</a></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel table-card">
+        <h3>Playlist Videos</h3>
+        {% if playlist_result.videos %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Position</th>
+                <th>Title</th>
+                <th>Channel</th>
+                <th>Duration</th>
+                <th>Video ID</th>
+                <th>Video</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for video in playlist_result.videos %}
+              <tr>
+                <td>{{ video.position }}</td>
+                <td>{{ video.title or "Untitled" }}</td>
+                <td>{{ video.channel or "Unknown" }}</td>
+                <td>{{ format_duration(video.duration_seconds) or "-" }}</td>
+                <td>{{ video.video_id or "-" }}</td>
+                <td class="link-cell">
+                  {% if video.video_url %}
+                  <a href="{{ video.video_url }}" target="_blank" rel="noreferrer">{{ video.video_url }}</a>
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="empty">No videos were returned for this playlist.</div>
+        {% endif %}
+      </section>
+    </section>
+    {% endif %}
+  </main>
+  <script>
+    document.querySelectorAll("form").forEach(function (form) {
+      form.addEventListener("submit", function () {
+        var submitButton = form.querySelector('button[type="submit"]');
+        if (!submitButton) {
+          return;
+        }
+        submitButton.disabled = true;
+        submitButton.textContent =
+          submitButton.getAttribute("data-loading-text") || "Working...";
+      });
+    });
+  </script>
+</body>
+</html>

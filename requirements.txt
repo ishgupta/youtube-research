@@ -1,0 +1,3 @@
+Flask
+openpyxl
+yt-dlp
