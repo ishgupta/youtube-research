@@ -7,12 +7,15 @@ This module can be imported or used as a small CLI:
 """
 
 import argparse
+import html
 import json
 import re
 import sys
+from collections import Counter
 from io import BytesIO
 from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qs, quote_plus, urlparse
+from urllib.parse import parse_qs, quote, quote_plus, urlencode, urlparse
+from urllib.request import Request, urlopen
 
 try:
     from openpyxl import Workbook
@@ -33,6 +36,75 @@ except ImportError:  # pragma: no cover - handled at runtime for CLI users.
 MIN_TRUSTED_FOLLOWERS = 50000
 MIN_VIEWER_VALIDATION = 10000
 MIN_RECOMMENDATION_SCORE = 45
+MIN_BOOK_DOWNLOADS = 25
+MIN_BOOK_RECOMMENDATION_SCORE = 34
+
+COMMON_STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "at",
+    "by",
+    "for",
+    "from",
+    "how",
+    "in",
+    "into",
+    "of",
+    "on",
+    "or",
+    "the",
+    "to",
+    "with",
+}
+BOOK_QUERY_STOPWORDS = COMMON_STOPWORDS | {
+    "advanced",
+    "all",
+    "basics",
+    "beginner",
+    "beginners",
+    "best",
+    "book",
+    "books",
+    "class",
+    "course",
+    "courses",
+    "deep",
+    "explained",
+    "guide",
+    "handbook",
+    "learn",
+    "masterclass",
+    "playlist",
+    "prompt",
+    "reference",
+    "search",
+    "series",
+    "tips",
+    "topic",
+    "topics",
+    "training",
+    "tutorial",
+    "tutorials",
+    "video",
+    "videos",
+    "workflow",
+}
+BLOCKED_BOOK_TERMS = (
+    "bulletin",
+    "cd-rom",
+    "coverdisk",
+    "crack",
+    "dvd-rom",
+    "journal",
+    "keygen",
+    "magazine",
+    "newsletter",
+    "serial number",
+    "torrent",
+    "warez",
+)
+ARCHIVE_SOURCE_NAME = "Internet Archive"
 
 
 def configure_console_encoding() -> None:
@@ -128,6 +200,463 @@ def build_search_queries(topic: str) -> List[str]:
             queries.append(query)
 
     return queries[:5]
+
+
+def dedupe_texts(values: List[str], limit: int = 5) -> List[str]:
+    """Return unique strings in original order, ignoring case."""
+    unique_values = []
+    seen_values = set()
+    for value in values:
+        normalized = value.strip()
+        if not normalized:
+            continue
+        marker = normalized.lower()
+        if marker in seen_values:
+            continue
+        seen_values.add(marker)
+        unique_values.append(normalized)
+        if len(unique_values) >= limit:
+            break
+    return unique_values
+
+
+def build_book_search_queries(topic: str) -> List[str]:
+    """Generate a small set of book-focused search phrases for a topic."""
+    clean_topic = (topic or "").strip()
+    if not clean_topic:
+        return []
+
+    tokens = clean_topic.split()
+    candidates = [clean_topic]
+    if len(tokens) == 2:
+        candidates.append("{0} {1}".format(tokens[1], tokens[0]))
+
+    candidates.extend(
+        [
+            "{0} book".format(clean_topic),
+            "{0} guide".format(clean_topic),
+            "{0} handbook".format(clean_topic),
+            "{0} reference".format(clean_topic),
+        ]
+    )
+    return dedupe_texts(candidates)
+
+
+def extract_relevant_tokens(
+    value: Optional[str], stopwords: Optional[set] = None
+) -> List[str]:
+    """Return topic-bearing tokens with common filler words removed."""
+    stopwords = stopwords or set()
+    raw_tokens = tokenize_text(value)
+    filtered_tokens = [
+        token for token in raw_tokens if token not in stopwords and len(token) > 1
+    ]
+    return filtered_tokens or raw_tokens
+
+
+def join_text_values(value: Any) -> str:
+    """Normalize strings and string-lists into a compact display value."""
+    if isinstance(value, list):
+        parts = [str(item).strip() for item in value if str(item).strip()]
+        return ", ".join(parts)
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def clean_text_snippet(value: Any, limit: int = 240) -> str:
+    """Strip HTML and collapse whitespace for descriptions and notes."""
+    text = join_text_values(value)
+    if not text:
+        return ""
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > limit:
+        text = "{0}...".format(text[: limit - 3].rstrip())
+    return text
+
+
+def fetch_json_response(url: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Load JSON from a remote endpoint with a stable user agent."""
+    target_url = url
+    if params:
+        target_url = "{0}?{1}".format(url, urlencode(params, doseq=True))
+    request = Request(
+        target_url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "youtube-research/1.0 (+https://archive.org)",
+        },
+    )
+    with urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def search_archive_books(query: str, rows: int = 8) -> List[Dict[str, Any]]:
+    """Search Internet Archive texts for book-like matches."""
+    payload = fetch_json_response(
+        "https://archive.org/advancedsearch.php",
+        params={
+            "q": "({0}) AND mediatype:texts".format(query),
+            "fl[]": [
+                "identifier",
+                "title",
+                "creator",
+                "year",
+                "downloads",
+                "subject",
+                "publisher",
+            ],
+            "sort[]": "downloads desc",
+            "rows": rows,
+            "page": 1,
+            "output": "json",
+        },
+    )
+    return payload.get("response", {}).get("docs", [])
+
+
+def build_archive_details_url(identifier: str) -> str:
+    """Build an Internet Archive details page URL."""
+    return "https://archive.org/details/{0}".format(quote(identifier, safe=""))
+
+
+def build_archive_pdf_url(identifier: str, file_name: str) -> str:
+    """Build a direct Internet Archive PDF download URL."""
+    return "https://archive.org/download/{0}/{1}".format(
+        quote(identifier, safe=""), quote(file_name, safe="")
+    )
+
+
+def extract_archive_pdf_file(files: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Pick the strongest public PDF candidate from Internet Archive file metadata."""
+    candidates = []
+    for item in files:
+        file_name = item.get("name") or ""
+        if not file_name.lower().endswith(".pdf"):
+            continue
+        file_format = (item.get("format") or "").lower()
+        source = (item.get("source") or "").lower()
+        if item.get("private"):
+            continue
+        if "encrypted" in file_name.lower() or "encrypted" in file_format:
+            continue
+        score = 0
+        if "text pdf" in file_format or file_format == "pdf":
+            score += 3
+        elif "pdf" in file_format:
+            score += 2
+        if source == "original":
+            score += 1
+        candidates.append((score, item))
+
+    if not candidates:
+        return None
+
+    candidates.sort(
+        key=lambda candidate: (-candidate[0], (candidate[1].get("name") or "").lower())
+    )
+    return candidates[0][1]
+
+
+def extract_archive_pdf_name(files: List[Dict[str, Any]]) -> Optional[str]:
+    """Return the chosen public PDF filename when one exists."""
+    pdf_file = extract_archive_pdf_file(files)
+    if not pdf_file:
+        return None
+    return pdf_file.get("name")
+
+
+def is_truthy_flag(value: Any) -> bool:
+    """Interpret common API truthy flags consistently."""
+    return str(value or "").strip().lower() in {"1", "true", "yes"}
+
+
+def parse_year_value(value: Any) -> int:
+    """Extract a sortable year from string-like metadata."""
+    match = re.search(r"(19|20)\d{2}", str(value or ""))
+    if not match:
+        return 0
+    return int(match.group(0))
+
+
+def validate_pdf_download_url(url: Optional[str]) -> bool:
+    """Confirm that a direct PDF link is publicly downloadable."""
+    if not url:
+        return False
+
+    request_headers = {"User-Agent": "youtube-research/1.0 (+https://archive.org)"}
+    checks = [
+        Request(url, method="HEAD", headers=request_headers),
+        Request(url, headers=dict(request_headers, Range="bytes=0-0")),
+    ]
+    for request in checks:
+        try:
+            with urlopen(request, timeout=20) as response:
+                content_type = (response.headers.get("Content-Type") or "").lower()
+                if "application/pdf" in content_type:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def normalize_book_family_key(title: Optional[str]) -> str:
+    """Collapse edition markers so related book versions group together."""
+    key = (title or "").lower()
+    key = key.split(":", 1)[0]
+    key = re.sub(r"\b(?:cs|cc)\d+\b", " ", key)
+    key = re.sub(r"\b(?:19|20)\d{2}\b", " ", key)
+    key = re.sub(
+        r"\b(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+edition\b",
+        " ",
+        key,
+    )
+    key = re.sub(r"\b(?:edition|revised|updated|version)\b", " ", key)
+    key = re.sub(r"[^a-z0-9]+", " ", key)
+    return re.sub(r"\s+", " ", key).strip()
+
+
+def normalize_archive_book(
+    search_doc: Dict[str, Any], metadata_payload: Dict[str, Any], fallback_index: int
+) -> Dict[str, Any]:
+    """Map Internet Archive search and metadata results to a stable book shape."""
+    metadata = metadata_payload.get("metadata", {})
+    identifier = search_doc.get("identifier") or metadata.get("identifier")
+    pdf_file = extract_archive_pdf_file(metadata_payload.get("files", []))
+    pdf_file_name = pdf_file.get("name") if pdf_file else None
+    subjects = join_text_values(metadata.get("subject") or search_doc.get("subject"))
+    publisher = join_text_values(metadata.get("publisher") or search_doc.get("publisher"))
+    authors = join_text_values(metadata.get("creator") or search_doc.get("creator"))
+    description = clean_text_snippet(metadata.get("description"), limit=260)
+    is_access_restricted = is_truthy_flag(metadata.get("access-restricted-item"))
+
+    return {
+        "position": fallback_index,
+        "identifier": identifier,
+        "title": join_text_values(metadata.get("title") or search_doc.get("title")),
+        "authors": authors,
+        "publisher": publisher,
+        "year": join_text_values(metadata.get("year") or search_doc.get("year")),
+        "language": join_text_values(metadata.get("language")),
+        "subject_summary": subjects,
+        "description": description,
+        "download_count": int(search_doc.get("downloads") or 0),
+        "source_name": ARCHIVE_SOURCE_NAME,
+        "details_url": build_archive_details_url(identifier) if identifier else None,
+        "pdf_url": (
+            build_archive_pdf_url(identifier, pdf_file_name)
+            if identifier and pdf_file_name
+            else None
+        ),
+        "pdf_file_name": pdf_file_name,
+        "is_access_restricted": is_access_restricted,
+        "is_download_validated": False,
+        "family_key": normalize_book_family_key(
+            join_text_values(metadata.get("title") or search_doc.get("title"))
+        ),
+    }
+
+
+def build_reason_summary(notes: List[str], limit: int = 4) -> str:
+    """Render a short one-line explanation for why a book was selected."""
+    if not notes:
+        return ""
+    return "{0}.".format(", ".join(notes[:limit]))
+
+
+def build_empty_pdf_result(query: str, note: Optional[str] = None) -> Dict[str, Any]:
+    """Return an empty but workbook-friendly PDF result payload."""
+    return {
+        "query": (query or "").strip(),
+        "queries_used": [],
+        "candidate_count": 0,
+        "pdf_count": 0,
+        "excluded_count": 0,
+        "source_label": ARCHIVE_SOURCE_NAME,
+        "heuristics_note": note
+        or "Only publicly downloadable, validated PDF links are included.",
+        "pdfs": [],
+    }
+
+
+def build_shortlisted_book(book_versions: List[Dict[str, Any]], position: int) -> Dict[str, Any]:
+    """Summarize a family of validated book editions into one shortlist row."""
+    versions = sorted(
+        book_versions,
+        key=lambda book: (
+            parse_year_value(book.get("year")),
+            book.get("recommendation_score", 0) or 0,
+            book.get("download_count", 0) or 0,
+        ),
+        reverse=True,
+    )
+    latest = versions[0]
+    penultimate = versions[1] if len(versions) > 1 else None
+    best = max(
+        versions,
+        key=lambda book: (
+            book.get("recommendation_score", 0) or 0,
+            book.get("download_count", 0) or 0,
+        ),
+    )
+
+    summary_notes = ["validated public PDF link"]
+    if latest.get("year"):
+        summary_notes.append("latest validated version {0}".format(latest["year"]))
+    if penultimate and penultimate.get("year"):
+        summary_notes.append(
+            "previous validated version {0}".format(penultimate["year"])
+        )
+    if best.get("authors"):
+        summary_notes.append("named author")
+    elif best.get("publisher"):
+        summary_notes.append("named publisher")
+    summary_notes.append("trusted archive source")
+
+    return {
+        "position": position,
+        "title": best.get("title") or latest.get("title"),
+        "authors": best.get("authors") or latest.get("authors"),
+        "publisher": best.get("publisher") or latest.get("publisher"),
+        "subject_summary": best.get("subject_summary") or latest.get("subject_summary"),
+        "description": best.get("description") or latest.get("description"),
+        "source_name": ARCHIVE_SOURCE_NAME,
+        "version_count": len(versions),
+        "recommendation_score": max(
+            version.get("recommendation_score", 0) or 0 for version in versions
+        )
+        + (3 if penultimate else 0),
+        "selection_summary": build_reason_summary(summary_notes, limit=5),
+        "latest_title": latest.get("title"),
+        "latest_year": latest.get("year"),
+        "latest_download_count": latest.get("download_count"),
+        "latest_pdf_url": latest.get("pdf_url"),
+        "latest_details_url": latest.get("details_url"),
+        "penultimate_title": penultimate.get("title") if penultimate else "",
+        "penultimate_year": penultimate.get("year") if penultimate else "",
+        "penultimate_download_count": (
+            penultimate.get("download_count") if penultimate else None
+        ),
+        "penultimate_pdf_url": penultimate.get("pdf_url") if penultimate else "",
+        "penultimate_details_url": penultimate.get("details_url") if penultimate else "",
+    }
+
+
+def score_archive_book(book: Dict[str, Any], query: str) -> Dict[str, Any]:
+    """Score a book candidate for topic fit, trust, and downloadability."""
+    score = 0
+    notes = []
+    blockers = []
+
+    searchable_text = " ".join(
+        [
+            book.get("title") or "",
+            book.get("authors") or "",
+            book.get("publisher") or "",
+            book.get("subject_summary") or "",
+            book.get("description") or "",
+        ]
+    ).lower()
+    for blocked_term in BLOCKED_BOOK_TERMS:
+        if blocked_term in searchable_text:
+            blockers.append("Result looks like software, piracy, or non-book material")
+            break
+
+    query_tokens = set(extract_relevant_tokens(query, BOOK_QUERY_STOPWORDS))
+    title_tokens = set(extract_relevant_tokens(book.get("title"), BOOK_QUERY_STOPWORDS))
+    subject_tokens = set(
+        extract_relevant_tokens(book.get("subject_summary"), BOOK_QUERY_STOPWORDS)
+    )
+    description_tokens = set(
+        extract_relevant_tokens(book.get("description"), BOOK_QUERY_STOPWORDS)
+    )
+
+    matched_title_terms = sorted(query_tokens & title_tokens)
+    matched_subject_terms = sorted(query_tokens & subject_tokens)
+    matched_description_terms = sorted(query_tokens & description_tokens)
+    exact_query_match = query.strip() and query.strip().lower() in (
+        (book.get("title") or "").lower()
+    )
+
+    if matched_title_terms:
+        score += min(len(matched_title_terms) * 10, 30)
+        notes.append("strong title match")
+    if matched_subject_terms:
+        score += min(len(matched_subject_terms) * 6, 18)
+        notes.append("matching book subjects")
+    if matched_description_terms and not (matched_title_terms or matched_subject_terms):
+        score += min(len(matched_description_terms) * 3, 9)
+        notes.append("matching description terms")
+    if exact_query_match:
+        score += 14
+        notes.append("exact topic phrase in title")
+    if not (matched_title_terms or matched_subject_terms or exact_query_match):
+        blockers.append("Book topic match is too weak")
+
+    if book.get("is_access_restricted"):
+        blockers.append("Archive item is access restricted")
+    elif not book.get("pdf_url"):
+        blockers.append("No direct downloadable PDF was found")
+    elif not book.get("is_download_validated"):
+        blockers.append("PDF link could not be validated")
+    else:
+        score += 18
+        notes.append("validated public PDF link")
+
+    if book.get("authors"):
+        score += 8
+        notes.append("named author")
+    elif book.get("publisher"):
+        score += 4
+        notes.append("named publisher")
+
+    publisher_text = (book.get("publisher") or "").lower()
+    if any(
+        marker in publisher_text
+        for marker in ("academy", "college", "institute", "press", "society", "university")
+    ):
+        score += 6
+        notes.append("institutional publisher")
+
+    download_count = book.get("download_count") or 0
+    if download_count >= 50000:
+        score += 16
+        notes.append("very strong archive readership")
+    elif download_count >= 5000:
+        score += 12
+        notes.append("strong archive readership")
+    elif download_count >= 500:
+        score += 8
+        notes.append("solid archive readership")
+    elif download_count >= MIN_BOOK_DOWNLOADS:
+        score += 4
+        notes.append("some archive readership")
+    else:
+        blockers.append(
+            "Too little reader validation in the archive ({0} downloads)".format(
+                download_count
+            )
+        )
+
+    notes.append("trusted archive source")
+
+    recommended = not blockers and score >= MIN_BOOK_RECOMMENDATION_SCORE
+    if recommended:
+        notes.append("passed trusted PDF screening")
+
+    evaluated = dict(book)
+    evaluated.update(
+        {
+            "recommendation_score": score,
+            "selection_notes": notes,
+            "selection_summary": build_reason_summary(notes),
+            "blockers": blockers,
+            "is_recommended": recommended,
+        }
+    )
+    return evaluated
 
 
 def format_number(value: Optional[int]) -> str:
@@ -386,6 +915,145 @@ def search_topic_videos(
     }
 
 
+def search_trusted_book_pdfs(
+    query: str, max_results: int = 6, candidate_pool: int = 18
+) -> Dict[str, Any]:
+    """Search trusted archive books and keep only validated public PDF matches."""
+    topic = (query or "").strip()
+    if not topic:
+        raise ValueError("Enter a topic prompt to search for downloadable book PDFs.")
+
+    candidate_queries = build_book_search_queries(topic)
+    executed_queries = []
+    edition_candidates = []
+    seen_identifiers = set()
+    per_query_pool = max(6, min(candidate_pool, 8))
+    early_stop_target = max(2, min(max_results, 4))
+    validation_cache = {}
+
+    try:
+        for search_phrase in candidate_queries:
+            executed_queries.append(search_phrase)
+            raw_docs = search_archive_books(search_phrase, rows=per_query_pool)
+            for doc in raw_docs:
+                identifier = doc.get("identifier")
+                if not identifier or identifier in seen_identifiers:
+                    continue
+                seen_identifiers.add(identifier)
+                try:
+                    metadata_payload = fetch_json_response(
+                        "https://archive.org/metadata/{0}".format(
+                            quote(identifier, safe="")
+                        )
+                    )
+                except Exception:
+                    continue
+                normalized = normalize_archive_book(
+                    doc, metadata_payload, len(edition_candidates) + 1
+                )
+                if normalized.get("is_access_restricted") or not normalized.get("pdf_url"):
+                    continue
+
+                pdf_url = normalized.get("pdf_url")
+                if pdf_url not in validation_cache:
+                    validation_cache[pdf_url] = validate_pdf_download_url(pdf_url)
+                normalized["is_download_validated"] = validation_cache[pdf_url]
+                if not normalized["is_download_validated"]:
+                    continue
+
+                scored = score_archive_book(normalized, topic)
+                if scored.get("is_recommended"):
+                    edition_candidates.append(scored)
+
+            recommended_count = len(
+                {
+                    book.get("family_key")
+                    for book in edition_candidates
+                    if book.get("family_key")
+                }
+            )
+            if (
+                recommended_count >= early_stop_target
+                and len(edition_candidates) >= per_query_pool
+            ):
+                break
+            if len(edition_candidates) >= candidate_pool * 2:
+                break
+    except Exception as exc:
+        raise RuntimeError(
+            "Could not reach Internet Archive for downloadable book PDFs."
+        ) from exc
+
+    grouped_books = {}
+    for book in edition_candidates:
+        grouped_books.setdefault(book.get("family_key") or book.get("identifier"), []).append(
+            book
+        )
+
+    shortlisted_books = []
+    for family_books in grouped_books.values():
+        shortlisted_books.append(build_shortlisted_book(family_books, 0))
+
+    shortlisted_books.sort(
+        key=lambda book: (
+            -(book.get("recommendation_score", 0) or 0),
+            -parse_year_value(book.get("latest_year")),
+            -(book.get("latest_download_count", 0) or 0),
+        )
+    )
+
+    for position, book in enumerate(shortlisted_books, start=1):
+        book["position"] = position
+
+    selected_books = shortlisted_books[:max_results]
+    if not selected_books:
+        empty_result = build_empty_pdf_result(
+            topic,
+            note=(
+                "Only publicly downloadable, validated PDF links are included. "
+                "No validated public book PDFs were found for this topic."
+            ),
+        )
+        empty_result["queries_used"] = executed_queries
+        return empty_result
+
+    return {
+        "query": topic,
+        "queries_used": executed_queries,
+        "candidate_count": len(edition_candidates),
+        "pdf_count": len(selected_books),
+        "excluded_count": max(len(edition_candidates) - len(selected_books), 0),
+        "source_label": ARCHIVE_SOURCE_NAME,
+        "heuristics_note": (
+            "Books are shortlisted from topic-matched archive items, grouped into related "
+            "editions, then reduced to the latest and previous publicly downloadable PDF "
+            "versions whose direct links validate successfully."
+        ),
+        "pdfs": selected_books,
+    }
+
+
+def derive_book_query_from_playlist(playlist_data: Dict[str, Any]) -> str:
+    """Build a book-search topic from playlist title and leading video titles."""
+    playlist_title = (playlist_data.get("playlist_title") or "").strip()
+    title_tokens = extract_relevant_tokens(playlist_title, BOOK_QUERY_STOPWORDS)
+    if len(title_tokens) >= 2:
+        return " ".join(title_tokens[:5])
+
+    token_counter = Counter(title_tokens)
+    for video in (playlist_data.get("videos") or [])[:8]:
+        token_counter.update(
+            extract_relevant_tokens(video.get("title"), BOOK_QUERY_STOPWORDS)
+        )
+
+    if token_counter:
+        return " ".join(
+            token for token, _count in token_counter.most_common(5)
+        ).strip()
+
+    return playlist_title or (playlist_data.get("playlist_id") or "").strip()
+
+
 def format_duration(duration_seconds: Optional[int]) -> str:
     """Render seconds as HH:MM:SS or MM:SS for display."""
     if duration_seconds is None:
@@ -495,7 +1163,63 @@ def add_hyperlink_if_present(worksheet, row_number: int, column_number: int) -> 
         url_cell.style = "Hyperlink"
 
 
-def create_playlist_workbook(playlist_data: Dict[str, Any]):
+def create_pdf_worksheet(workbook, pdf_data: Dict[str, Any]):
+    """Append a dedicated worksheet for validated PDF recommendations."""
+    worksheet = workbook.create_sheet("Trusted PDFs")
+    worksheet.freeze_panes = "A2"
+
+    headers = [
+        "Position",
+        "Book Title",
+        "Author",
+        "Publisher",
+        "Current Version Title",
+        "Current Version Year",
+        "Current Version Downloads",
+        "Current Version PDF URL",
+        "Previous Version Title",
+        "Previous Version Year",
+        "Previous Version Downloads",
+        "Previous Version PDF URL",
+        "Recommendation Score",
+        "Why Included",
+        "Search Query",
+        "Source",
+    ]
+    worksheet.append(headers)
+    style_worksheet_header(worksheet)
+
+    for book in pdf_data.get("pdfs", []):
+        worksheet.append(
+            [
+                book.get("position"),
+                book.get("title"),
+                book.get("authors"),
+                book.get("publisher"),
+                book.get("latest_title"),
+                book.get("latest_year"),
+                book.get("latest_download_count"),
+                book.get("latest_pdf_url"),
+                book.get("penultimate_title"),
+                book.get("penultimate_year"),
+                book.get("penultimate_download_count"),
+                book.get("penultimate_pdf_url"),
+                book.get("recommendation_score"),
+                book.get("selection_summary"),
+                pdf_data.get("query"),
+                pdf_data.get("source_label"),
+            ]
+        )
+        add_hyperlink_if_present(worksheet, worksheet.max_row, 8)
+        add_hyperlink_if_present(worksheet, worksheet.max_row, 12)
+
+    autosize_worksheet_columns(worksheet)
+    return worksheet
+
+
+def create_playlist_workbook(
+    playlist_data: Dict[str, Any], pdf_data: Optional[Dict[str, Any]] = None
+):
     """Build an Excel workbook for playlist videos."""
     if Workbook is None:
         raise RuntimeError(
@@ -537,19 +1261,26 @@ def create_playlist_workbook(playlist_data: Dict[str, Any]):
 
     autosize_worksheet_columns(worksheet)
 
+    if pdf_data is not None:
+        create_pdf_worksheet(workbook, pdf_data)
+
     return workbook
 
 
-def playlist_workbook_bytes(playlist_data: Dict[str, Any]) -> BytesIO:
+def playlist_workbook_bytes(
+    playlist_data: Dict[str, Any], pdf_data: Optional[Dict[str, Any]] = None
+) -> BytesIO:
     """Serialize a playlist workbook to an in-memory byte stream."""
-    workbook = create_playlist_workbook(playlist_data)
+    workbook = create_playlist_workbook(playlist_data, pdf_data=pdf_data)
     buffer = BytesIO()
     workbook.save(buffer)
     buffer.seek(0)
     return buffer
 
 
-def create_search_workbook(search_data: Dict[str, Any]):
+def create_search_workbook(
+    search_data: Dict[str, Any], pdf_data: Optional[Dict[str, Any]] = None
+):
     """Build an Excel workbook for topic-search results."""
     if Workbook is None:
         raise RuntimeError(
@@ -606,12 +1337,18 @@ def create_search_workbook(search_data: Dict[str, Any]):
         add_hyperlink_if_present(worksheet, worksheet.max_row, 13)
 
     autosize_worksheet_columns(worksheet)
+
+    if pdf_data is not None:
+        create_pdf_worksheet(workbook, pdf_data)
+
     return workbook
 
 
-def search_workbook_bytes(search_data: Dict[str, Any]) -> BytesIO:
+def search_workbook_bytes(
+    search_data: Dict[str, Any], pdf_data: Optional[Dict[str, Any]] = None
+) -> BytesIO:
     """Serialize a search-results workbook to an in-memory byte stream."""
-    workbook = create_search_workbook(search_data)
+    workbook = create_search_workbook(search_data, pdf_data=pdf_data)
     buffer = BytesIO()
     workbook.save(buffer)
     buffer.seek(0)

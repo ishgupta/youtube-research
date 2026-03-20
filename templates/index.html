@@ -318,6 +318,13 @@
       line-height: 1.45;
     }
 
+    .detail-note {
+      display: block;
+      margin-top: 6px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
     .empty {
       margin-top: 20px;
       padding: 24px;
@@ -341,11 +348,11 @@
     <section class="hero">
       <article class="panel intro">
         <p class="eyebrow">Playlist Explorer</p>
-        <h1>Read a YouTube playlist and turn it into an Excel-ready video list.</h1>
+        <h1>Research YouTube playlists, trusted videos, and downloadable book PDFs.</h1>
         <p class="lead">
           Paste a playlist URL or raw playlist ID, preview every video in the browser,
           export the results as a clean spreadsheet, or search by topic for stronger
-          viewer-approved videos.
+          viewer-approved videos and matching downloadable PDFs from trusted book sources.
         </p>
       </article>
 
@@ -387,7 +394,7 @@
             >
             <p class="hint">
               Searches YouTube and keeps only videos that pass conservative trust and
-              viewer-appreciation screening.
+              viewer-appreciation screening, then looks for direct book PDFs on the same topic.
             </p>
             <div class="actions">
               <button class="primary" type="submit" data-loading-text="Searching YouTube...">Search Recommended Videos</button>
@@ -407,7 +414,7 @@
         <div class="summary-head">
           <div>
             <p class="eyebrow">Topic Search</p>
-            <h2>Recommended videos for “{{ search_result.query }}”</h2>
+            <h2>Recommended videos for "{{ search_result.query }}"</h2>
           </div>
           <div class="actions">
             <span class="pill">Screened Results</span>
@@ -504,6 +511,141 @@
         </div>
         {% endif %}
       </section>
+
+      {% if search_pdf_result or search_pdf_error %}
+      <section class="panel summary">
+        <div class="summary-head">
+          <div>
+            <p class="eyebrow">Trusted Book PDFs</p>
+            <h2>Downloadable PDFs for "{{ search_pdf_result.query or search_input }}"</h2>
+          </div>
+          <div class="actions">
+            <span class="pill">Book Matches</span>
+          </div>
+        </div>
+
+        {% if search_pdf_result %}
+        <div class="summary-grid">
+          <div class="stat">
+            <span class="stat-label">Candidates Checked</span>
+            <span class="stat-value">{{ search_pdf_result.candidate_count }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">PDFs Included</span>
+            <span class="stat-value">{{ search_pdf_result.pdf_count }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Source</span>
+            <span class="stat-value">{{ search_pdf_result.source_label }}</span>
+          </div>
+        </div>
+
+        <div class="message info">{{ search_pdf_result.heuristics_note }}</div>
+        {% if search_pdf_result.queries_used %}
+        <div class="message info">
+          Book search phrases used: {{ search_pdf_result.queries_used | join(", ") }}
+        </div>
+        {% endif %}
+        {% endif %}
+
+        {% if search_pdf_error %}
+        <div class="message error">{{ search_pdf_error }}</div>
+        {% endif %}
+      </section>
+
+      <section class="panel table-card">
+        <h3>Trusted Books with Validated PDFs</h3>
+        {% if search_pdf_result and search_pdf_result.pdfs %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Position</th>
+                <th>Book</th>
+                <th>Author</th>
+                <th>Publisher</th>
+                <th>Current Validated Version</th>
+                <th>Previous Validated Version</th>
+                <th>Details</th>
+                <th>Why Included</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for pdf in search_pdf_result.pdfs %}
+              <tr>
+                <td>{{ pdf.position }}</td>
+                <td>
+                  {{ pdf.title or "Untitled" }}
+                </td>
+                <td>{{ pdf.authors or "-" }}</td>
+                <td>{{ pdf.publisher or "-" }}</td>
+                <td class="link-cell">
+                  {% if pdf.latest_title %}
+                  <strong>
+                    {% if pdf.latest_details_url %}
+                    <a href="{{ pdf.latest_details_url }}" target="_blank" rel="noreferrer">{{ pdf.latest_title }}</a>
+                    {% else %}
+                    {{ pdf.latest_title }}
+                    {% endif %}
+                  </strong>
+                  <span class="detail-note">Year: {{ pdf.latest_year or "-" }}</span>
+                  <span class="detail-note">Downloads: {{ format_number(pdf.latest_download_count) or "-" }}</span>
+                  {% if pdf.latest_pdf_url %}
+                  <span class="detail-note">
+                    <a href="{{ pdf.latest_pdf_url }}" target="_blank" rel="noreferrer">{{ pdf.latest_pdf_url }}</a>
+                  </span>
+                  {% endif %}
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                <td class="link-cell">
+                  {% if pdf.penultimate_title %}
+                  <strong>
+                    {% if pdf.penultimate_details_url %}
+                    <a href="{{ pdf.penultimate_details_url }}" target="_blank" rel="noreferrer">{{ pdf.penultimate_title }}</a>
+                    {% else %}
+                    {{ pdf.penultimate_title }}
+                    {% endif %}
+                  </strong>
+                  <span class="detail-note">Year: {{ pdf.penultimate_year or "-" }}</span>
+                  <span class="detail-note">Downloads: {{ format_number(pdf.penultimate_download_count) or "-" }}</span>
+                  {% if pdf.penultimate_pdf_url %}
+                  <span class="detail-note">
+                    <a href="{{ pdf.penultimate_pdf_url }}" target="_blank" rel="noreferrer">{{ pdf.penultimate_pdf_url }}</a>
+                  </span>
+                  {% endif %}
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                <td class="screening">
+                  <span class="pill pill-muted">{{ pdf.source_name }}</span>
+                  {% if pdf.subject_summary %}
+                  <span class="detail-note">{{ pdf.subject_summary }}</span>
+                  {% endif %}
+                  {% if pdf.description %}
+                  <span class="detail-note">{{ pdf.description }}</span>
+                  {% endif %}
+                  <span class="detail-note">Validated versions found: {{ pdf.version_count }}</span>
+                </td>
+                <td class="screening">
+                  <strong>Score {{ pdf.recommendation_score }}</strong><br>
+                  {{ pdf.selection_summary or "-" }}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% elif not search_pdf_error %}
+        <div class="empty">
+          No trusted downloadable PDFs were found for this topic yet.
+          Try a more specific subject or a broader foundational phrase.
+        </div>
+        {% endif %}
+      </section>
+      {% endif %}
     </section>
     {% endif %}
 
@@ -517,7 +659,7 @@
           </div>
           <form method="post" action="/download">
             <input type="hidden" name="playlist" value="{{ playlist_input }}">
-            <button class="secondary" type="submit">Download Excel</button>
+            <button class="secondary" type="submit" data-loading-text="Preparing Excel...">Download Excel</button>
           </form>
         </div>
 
@@ -576,6 +718,141 @@
         <div class="empty">No videos were returned for this playlist.</div>
         {% endif %}
       </section>
+
+      {% if playlist_pdf_result or playlist_pdf_error %}
+      <section class="panel summary">
+        <div class="summary-head">
+          <div>
+            <p class="eyebrow">Playlist Book PDFs</p>
+            <h2>Downloadable PDFs based on this playlist</h2>
+          </div>
+          <div class="actions">
+            <span class="pill">Context Search</span>
+          </div>
+        </div>
+
+        {% if playlist_pdf_result %}
+        <div class="summary-grid">
+          <div class="stat">
+            <span class="stat-label">Book Query</span>
+            <span class="stat-value">{{ playlist_pdf_result.query }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">PDFs Included</span>
+            <span class="stat-value">{{ playlist_pdf_result.pdf_count }}</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Source</span>
+            <span class="stat-value">{{ playlist_pdf_result.source_label }}</span>
+          </div>
+        </div>
+
+        <div class="message info">{{ playlist_pdf_result.heuristics_note }}</div>
+        {% if playlist_pdf_result.queries_used %}
+        <div class="message info">
+          Book search phrases used: {{ playlist_pdf_result.queries_used | join(", ") }}
+        </div>
+        {% endif %}
+        {% endif %}
+
+        {% if playlist_pdf_error %}
+        <div class="message error">{{ playlist_pdf_error }}</div>
+        {% endif %}
+      </section>
+
+      <section class="panel table-card">
+        <h3>Playlist-Matched Trusted Books</h3>
+        {% if playlist_pdf_result and playlist_pdf_result.pdfs %}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Position</th>
+                <th>Book</th>
+                <th>Author</th>
+                <th>Publisher</th>
+                <th>Current Validated Version</th>
+                <th>Previous Validated Version</th>
+                <th>Details</th>
+                <th>Why Included</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for pdf in playlist_pdf_result.pdfs %}
+              <tr>
+                <td>{{ pdf.position }}</td>
+                <td>
+                  {{ pdf.title or "Untitled" }}
+                </td>
+                <td>{{ pdf.authors or "-" }}</td>
+                <td>{{ pdf.publisher or "-" }}</td>
+                <td class="link-cell">
+                  {% if pdf.latest_title %}
+                  <strong>
+                    {% if pdf.latest_details_url %}
+                    <a href="{{ pdf.latest_details_url }}" target="_blank" rel="noreferrer">{{ pdf.latest_title }}</a>
+                    {% else %}
+                    {{ pdf.latest_title }}
+                    {% endif %}
+                  </strong>
+                  <span class="detail-note">Year: {{ pdf.latest_year or "-" }}</span>
+                  <span class="detail-note">Downloads: {{ format_number(pdf.latest_download_count) or "-" }}</span>
+                  {% if pdf.latest_pdf_url %}
+                  <span class="detail-note">
+                    <a href="{{ pdf.latest_pdf_url }}" target="_blank" rel="noreferrer">{{ pdf.latest_pdf_url }}</a>
+                  </span>
+                  {% endif %}
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                <td class="link-cell">
+                  {% if pdf.penultimate_title %}
+                  <strong>
+                    {% if pdf.penultimate_details_url %}
+                    <a href="{{ pdf.penultimate_details_url }}" target="_blank" rel="noreferrer">{{ pdf.penultimate_title }}</a>
+                    {% else %}
+                    {{ pdf.penultimate_title }}
+                    {% endif %}
+                  </strong>
+                  <span class="detail-note">Year: {{ pdf.penultimate_year or "-" }}</span>
+                  <span class="detail-note">Downloads: {{ format_number(pdf.penultimate_download_count) or "-" }}</span>
+                  {% if pdf.penultimate_pdf_url %}
+                  <span class="detail-note">
+                    <a href="{{ pdf.penultimate_pdf_url }}" target="_blank" rel="noreferrer">{{ pdf.penultimate_pdf_url }}</a>
+                  </span>
+                  {% endif %}
+                  {% else %}
+                  -
+                  {% endif %}
+                </td>
+                <td class="screening">
+                  <span class="pill pill-muted">{{ pdf.source_name }}</span>
+                  {% if pdf.subject_summary %}
+                  <span class="detail-note">{{ pdf.subject_summary }}</span>
+                  {% endif %}
+                  {% if pdf.description %}
+                  <span class="detail-note">{{ pdf.description }}</span>
+                  {% endif %}
+                  <span class="detail-note">Validated versions found: {{ pdf.version_count }}</span>
+                </td>
+                <td class="screening">
+                  <strong>Score {{ pdf.recommendation_score }}</strong><br>
+                  {{ pdf.selection_summary or "-" }}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% elif not playlist_pdf_error %}
+        <div class="empty">
+          No trusted downloadable PDFs were found for this playlist context yet.
+          Try a playlist with a clearer topic focus.
+        </div>
+        {% endif %}
+      </section>
+      {% endif %}
     </section>
     {% endif %}
   </main>
